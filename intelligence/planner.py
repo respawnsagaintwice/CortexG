@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import json
 import os
 from typing import Callable
-
+import urllib.request
 
 @dataclass
 class PlannedSubTask:
@@ -122,7 +122,10 @@ def decompose_goal(
     )
 
     if llm_caller is None:
-        return FALLBACK_TEMPLATE, True
+        if os.getenv("LLM_API_KEY", "").strip() not in ("", "your-llm-key-here"):
+            llm_caller = call_gemini
+        else:
+            return FALLBACK_TEMPLATE, True
 
     for _ in range(2):  # 1 initial try + 1 retry
         try:
@@ -132,3 +135,31 @@ def decompose_goal(
             continue
 
     return FALLBACK_TEMPLATE, True
+
+def call_gemini(prompt: str) -> str:
+    """Calls Gemini 2.5 Flash REST API using LLM_API_KEY from .env."""
+    api_key = os.getenv("LLM_API_KEY", "").strip()
+    if not api_key or api_key == "your-llm-key-here":
+        raise RuntimeError("LLM_API_KEY not configured")
+
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"gemini-2.5-flash:generateContent?key={api_key}"
+    )
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.3,
+        },
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=9) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+        return body["candidates"][0]["content"]["parts"][0]["text"]
